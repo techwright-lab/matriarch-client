@@ -12,6 +12,8 @@ module Matriarch
   class Connection
     OPEN_TIMEOUT = 5
     READ_TIMEOUT = 10
+    # The hub stores up to 100 customers before it answers.
+    BATCH_READ_TIMEOUT = 30
     NETWORK_ERRORS = [
       Timeout::Error, SystemCallError, SocketError, IOError, OpenSSL::SSL::SSLError,
       Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError
@@ -24,7 +26,7 @@ module Matriarch
 
     def ping = call(:Get, "/ping")
     def put_customer(snapshot) = call(:Put, "/customers/:external_id", snapshot, external_id: snapshot.fetch(:external_id))
-    def put_customers(snapshots) = call(:Post, "/customers/batch", { customers: snapshots })
+    def put_customers(snapshots) = call(:Post, "/customers/batch", { customers: snapshots }, read_timeout: BATCH_READ_TIMEOUT)
     def delete_customer(external_id) = call(:Delete, "/customers/:external_id", external_id: external_id)
     def post_events(events) = call(:Post, "/events", { events: events })
     def post_alert(alert) = call(:Post, "/alerts", alert)
@@ -39,13 +41,13 @@ module Matriarch
     private
 
       # `route` stands in the errors in place of the path, which holds the id of a customer.
-      def call(verb, route, body = nil, **ids)
+      def call(verb, route, body = nil, read_timeout: READ_TIMEOUT, **ids)
         name = "#{verb.to_s.upcase} #{route}"
         path = ids.reduce(route) { |result, (key, id)| result.sub(":#{key}") { ERB::Util.url_encode(id.to_s) } }
-        read(name, perform(name, verb, URI("#{@url}#{path}"), body))
+        read(name, perform(name, verb, URI("#{@url}#{path}"), body, read_timeout))
       end
 
-      def perform(name, verb, uri, body)
+      def perform(name, verb, uri, body, read_timeout)
         request = Net::HTTP.const_get(verb).new(uri)
         request["Authorization"] = "Bearer #{@token}"
         request["Accept"] = "application/json"
@@ -57,7 +59,7 @@ module Matriarch
 
         # The jobs try again, so Net::HTTP must not do it too.
         Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https", max_retries: 0,
-          open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT, write_timeout: READ_TIMEOUT) { |http| http.request(request) }
+          open_timeout: OPEN_TIMEOUT, read_timeout: read_timeout, write_timeout: READ_TIMEOUT) { |http| http.request(request) }
       rescue *NETWORK_ERRORS => error
         raise Unavailable, "The hub did not answer #{name} (#{error.class})"
       end
