@@ -11,7 +11,7 @@ module Rails
 
         answer = config.connection.ping
         say "The hub at #{config.url} accepts the token."
-        say "Product: #{answer["product"]}"
+        say "Product: #{answer.dig("product", "name")}"
         say "Scope: #{answer["scope"]}"
         say "Calls from this environment (#{Rails.env}) are off: config.enabled is false." unless config.enabled
       rescue Matriarch::Error => error

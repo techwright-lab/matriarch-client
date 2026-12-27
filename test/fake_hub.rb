@@ -61,7 +61,7 @@ class FakeHub
         call.headers["authorization"] == [ "Bearer #{@token}" ]
 
       case [ call.verb, call.path ]
-      in [ "GET", "/ping" ] then [ 200, { product: "example", scope: "write" } ]
+      in [ "GET", "/ping" ] then [ 200, { product: { key: "example", name: "Example" }, scope: "write" } ]
       in [ "POST", "/customers/batch" ]
         [ 200, { results: call.body["customers"].map { |item| { external_id: item["external_id"], result: "ok" } } } ]
       in [ "PUT", %r{\A/customers/[^/]+\z} ] then [ 200, { result: "ok" } ]
