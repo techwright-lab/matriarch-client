@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Runs the checks of the CI workflow.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+bundle exec rubocop
+bundle exec bundler-audit check --update
+ruby bin/release-check notes > /dev/null
+bundle exec rake test
