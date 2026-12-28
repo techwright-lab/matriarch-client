@@ -130,7 +130,76 @@ class MatriarchTest < HubTest
     assert_equal [ "/syncs", "/syncs/sync_1/finish" ], @hub.calls.map(&:path).grep(/syncs/)
   end
 
+  test "a sync gives the product an email state that is not ok" do
+    given = []
+    Matriarch.config.on_email_state = ->(customer, state) { given << [ customer, state ] }
+    stopped, fine, unknown = Array.new(3) { create_user }
+    @hub.email_states[stopped.id.to_s] = stop
+    @hub.email_states[fine.id.to_s] = { state: "ok", reason: nil, source: nil, at: nil }
+
+    [ stopped, fine, unknown ].each { |user| Matriarch.sync(user) }
+    run_job until jobs.empty?
+
+    assert_equal 3, @hub.calls.size
+    at = Time.utc(2026, 12, 28, 9, 30)
+    assert_equal [ [ stopped, { state: "stopped", reason: "unsubscribed", source: "resend", at: at } ] ], given
+    assert_empty @errors.reports
+  end
+
+  test "with no block an email state changes nothing" do
+    user = create_user
+    @hub.email_states[user.id.to_s] = stop
+
+    Matriarch.sync(user)
+    run_job
+    Matriarch::FullSyncJob.perform_now
+    run_job until jobs.empty?
+
+    assert_equal [ "/customers/#{user.id}", "/syncs", "/customers/batch", "/syncs/sync_1/finish" ], @hub.calls.map(&:path)
+    assert_empty @errors.reports
+  end
+
+  test "a full sync gives each email state to its own customer, also when the hub wants smaller batches" do
+    given = []
+    Matriarch.config.on_email_state = ->(customer, state) { given << [ customer.id, state[:reason] ] }
+    users = Array.new(6) { create_user }
+    users.first.update!(email: nil)
+    expected = users.values_at(1, 3, 5).map { |user| [ user.id, "reason #{user.id}" ] }
+    expected.each { |id, reason| @hub.email_states[id.to_s] = stop.merge(reason: reason) }
+
+    Matriarch::FullSyncJob.perform_now
+    @hub.answer_next(413)
+    run_job until jobs.empty?
+
+    assert_equal [ 5, 3, 2 ], @hub.calls.filter_map { |call| call.body["customers"]&.size }
+    assert_equal expected, given
+  end
+
+  test "a fault in the block for an email state is reported and stops nothing" do
+    given = []
+    Matriarch.config.on_email_state = lambda do |customer, _state|
+      given << customer.id
+      raise "The block failed"
+    end
+    users = Array.new(101) { create_user }
+    users.each { |user| @hub.email_states[user.id.to_s] = stop }
+
+    Matriarch.sync(users.first)
+    run_job
+    assert_equal [ "The block failed" ], @errors.reports.map { |error, _| error.message }
+    assert_equal({ job: "Matriarch::SyncJob" }, @errors.reports.sole.last.slice(:job))
+
+    Matriarch::FullSyncJob.perform_now
+    run_job until jobs.empty?
+    assert_equal [ users.first.id, *users.map(&:id) ], given
+    assert_equal "/syncs/sync_1/finish", @hub.calls.last.path
+    # One report for the sync, and one for each of the two batches.
+    assert_equal 3, @errors.reports.size
+  end
+
   private
+
+    def stop = { state: "stopped", reason: "unsubscribed", source: "resend", at: "2026-12-28T09:30:00.000Z" }
 
     def run_job_or_start
       jobs.empty? ? Matriarch::FullSyncJob.perform_now : run_job

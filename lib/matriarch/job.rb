@@ -30,6 +30,29 @@ module Matriarch
         [ growing, error.retry_after.to_f ].max.seconds
       end
 
+      # Gives the product each email state that is not ok, from pairs of a customer and the answer
+      # of the hub. A hub that does not know the field leaves it out.
+      def give_email_states(answers)
+        block = Matriarch.config.on_email_state or return
+
+        errors = []
+        answers.each do |customer, answer|
+          state = answer["email_state"] if answer.is_a?(Hash)
+          next if state.nil? || state["state"] == "ok"
+
+          at = state["at"] && Time.iso8601(state["at"])
+          block.call(customer, { state: state["state"], reason: state["reason"], source: state["source"], at: at })
+        rescue StandardError => error
+          errors << error
+        end
+        report_once(errors)
+      end
+
+      # The same fault of many customers is reported one time.
+      def report_once(errors)
+        errors.uniq { |error| [ error.class, error.message ] }.each { |error| report(error) }
+      end
+
       # `job` replaces the job that Rails puts in the context, because that one holds the arguments.
       def report(error)
         context = { job: self.class.name }
