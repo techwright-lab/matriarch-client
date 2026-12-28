@@ -48,6 +48,7 @@ end
 | `customer_class` | The name of the model of a customer. |
 | `customers` | A block that returns the relation of the customers to send. `sync` skips a customer outside it. The default is all of `customer_class`. |
 | `snapshot` | The name of the class that describes a customer. |
+| `on_email_state` | A block that gets a customer whose email address has a state other than `ok` in the hub. See [Email state](#email-state). The default is none. |
 | `enabled` | Whether calls go out. The default is true in production and false in each other environment. |
 | `url` | The address of the API. The default is `https://techwright.io/api/hub/v1`. Set it to use a local server. |
 
@@ -134,6 +135,32 @@ production:
 ```
 
 Each batch is a job of its own that holds the place of the sync, so after a restart or an outage the sync goes on from the batch that was not sent. If your queue marks a job of a killed process as failed, retry that job to go on.
+
+## Email state
+
+A person can stop the emails, or an address can fail, outside your app. The hub answers each sync with the state of the address. Set `on_email_state` to hear of it:
+
+```ruby
+config.on_email_state = ->(customer, state) do
+  next if state[:state] == "suspect"
+  next if customer.email_stop_at == state[:at]
+
+  customer.update!(marketing_emails: false, email_stop_at: state[:at])
+end
+```
+
+The job calls the block after `Matriarch.sync` and after each batch of the full sync, one time for each customer whose state is not `ok`. With a full sync each day, a stop arrives after one day at the latest. `customer` is the record, and `state` is a hash:
+
+| Key | Value |
+|---|---|
+| `:state` | `"suspect"`, `"undeliverable"`, `"complained"` or `"stopped"` |
+| `:reason` | a string or `nil` |
+| `:source` | a string or `nil` |
+| `:at` | the `Time` of the state, or `nil` |
+
+- The same state comes again with each sync, so store `at` and do nothing when it is the same. Then a customer who turns the emails on again in your app stays on. If the block saves the record each time, and a save calls `Matriarch.sync`, the syncs never end.
+- A fault in the block goes to `Rails.error` and is not tried again. The sync and the other customers go on, and the next sync calls the block again. The report holds the error as your block raised it.
+- With no block, or with a hub that does not send the state, nothing happens.
 
 ## When the hub does not answer or refuses
 
