@@ -15,7 +15,7 @@ module Matriarch
       customers = batch_after(last_id)
       return hub.finish_sync(sync_id) if customers.empty?
 
-      deliver(snapshots(customers, at, sync_id))
+      deliver(with_snapshots(customers, at, sync_id))
       go_on(sync_id, customers.last.id)
     end
 
@@ -32,31 +32,33 @@ module Matriarch
         relation.reorder(key => :asc).limit(BATCH).to_a
       end
 
-      # One wrong customer must not stop the others. The same fault is reported one time for a batch.
-      def snapshots(customers, at, sync_id)
+      # Pairs of a customer and its snapshot. One wrong customer must not stop the others.
+      def with_snapshots(customers, at, sync_id)
         errors = []
-        snapshots = customers.filter_map do |customer|
-          Matriarch.config.snapshot_class.new(customer).to_h(at: at, sync_id: sync_id)
+        batch = customers.filter_map do |customer|
+          [ customer, Matriarch.config.snapshot_class.new(customer).to_h(at: at, sync_id: sync_id) ]
         rescue StandardError => error
           errors << error
           nil
         end
-        errors.uniq { |error| [ error.class, error.message ] }.each { |error| report(error) }
-        snapshots
+        report_once(errors)
+        batch
       end
 
-      def deliver(snapshots)
-        return if snapshots.empty?
+      def deliver(batch)
+        return if batch.empty?
 
-        results = Array(hub.put_customers(snapshots)["results"])
+        results = Array(hub.put_customers(batch.map(&:last))["results"])
         refused = results.count { |result| result.is_a?(Hash) && result["error"] }
         report(Refused.new("The hub refused #{refused} customers of a batch", status: 200)) if refused.positive?
+        # The hub answers in the order of the batch.
+        give_email_states(batch.map(&:first).zip(results))
       rescue Refused => error
         # 413: the batch is over 1 MB.
         raise unless error.status == 413
-        return report(error) if snapshots.one?
+        return report(error) if batch.one?
 
-        snapshots.each_slice((snapshots.size / 2.0).ceil) { |half| deliver(half) }
+        batch.each_slice((batch.size / 2.0).ceil) { |half| deliver(half) }
       end
   end
 end

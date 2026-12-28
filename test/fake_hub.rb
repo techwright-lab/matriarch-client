@@ -4,6 +4,8 @@ require "json"
 require "webrick"
 
 # A small local hub that follows the contract. Tests read `calls` and put answers in `answers`.
+# `email_states` holds the email state of a customer by its external_id. With no entry the answer
+# has no such field, as from a hub that does not know it.
 # Run it alone with `bundle exec ruby test/fake_hub.rb PORT TOKEN`.
 class FakeHub
   Call = Struct.new(:verb, :path, :body, :headers)
@@ -13,13 +15,14 @@ class FakeHub
     def service(request, response) = @options.first.call(request, response)
   end
 
-  attr_reader :calls, :answers
+  attr_reader :calls, :answers, :email_states
 
   def initialize(token:, port: 0, log: nil)
     @token = token
     @log = log
     @calls = []
     @answers = []
+    @email_states = {}
     @seen_events = {}
     @started = Queue.new
     @server = WEBrick::HTTPServer.new(BindAddress: "127.0.0.1", Port: port, AccessLog: [], DoNotReverseLookup: true,
@@ -63,8 +66,8 @@ class FakeHub
       case [ call.verb, call.path ]
       in [ "GET", "/ping" ] then [ 200, { product: { key: "example", name: "Example" }, scope: "write" } ]
       in [ "POST", "/customers/batch" ]
-        [ 200, { results: call.body["customers"].map { |item| { external_id: item["external_id"], result: "ok" } } } ]
-      in [ "PUT", %r{\A/customers/[^/]+\z} ] then [ 200, { result: "ok" } ]
+        [ 200, { results: call.body["customers"].map { |item| result_for(item) } } ]
+      in [ "PUT", %r{\A/customers/[^/]+\z} ] then [ 200, result_for(call.body) ]
       in [ "DELETE", %r{\A/customers/[^/]+\z} ] then [ 204 ]
       in [ "POST", "/events" ] then [ 202, count_events(call.body["events"]) ]
       in [ "POST", "/alerts" | "/alerts/resolve" ] then [ 202, {} ]
@@ -72,6 +75,11 @@ class FakeHub
       in [ "POST", %r{\A/syncs/[^/]+/finish\z} ] then [ 200, { missing: 0 } ]
       else [ 404, { error: { code: "not_found", message: "Not found", fields: {} } } ]
       end
+    end
+
+    def result_for(customer)
+      id = customer["external_id"]
+      { external_id: id, result: "ok", email_state: @email_states[id] }.compact
     end
 
     def count_events(events)

@@ -17,7 +17,8 @@ module Matriarch
       relation = Matriarch.config.customers
       customer = relation.find_by(relation.klass.primary_key => id) or return
 
-      hub.put_customer(Matriarch.config.snapshot_class.new(customer).to_h(at: at))
+      answer = hub.put_customer(Matriarch.config.snapshot_class.new(customer).to_h(at: at))
+      give_email_states([ [ customer, answer ] ])
     end
   end
 end
