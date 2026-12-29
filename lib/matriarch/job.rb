@@ -30,22 +30,34 @@ module Matriarch
         [ growing, error.retry_after.to_f ].max.seconds
       end
 
-      # Gives the product each email state that is not ok, from pairs of a customer and the answer
-      # of the hub. A hub that does not know the field leaves it out.
-      def give_email_states(answers)
-        block = Matriarch.config.on_email_state or return
+      # Gives the blocks of the product what the hub answered, from pairs of a customer and the
+      # answer. A hub that does not know a field leaves it out.
+      def give_answers(answers)
+        give(Matriarch.config.on_email_state, answers) { |answer| email_state(answer) }
+        give(Matriarch.config.on_tw_id, answers) { |answer| answer["tw_id"] }
+      end
+
+      # Calls `block` with each customer and the value that the given block finds in its answer.
+      def give(block, answers)
+        return unless block
 
         errors = []
         answers.each do |customer, answer|
-          state = answer["email_state"] if answer.is_a?(Hash)
-          next if state.nil? || state["state"] == "ok"
-
-          at = state["at"] && Time.iso8601(state["at"])
-          block.call(customer, { state: state["state"], reason: state["reason"], source: state["source"], at: at })
+          value = yield(answer) if answer.is_a?(Hash)
+          block.call(customer, value) unless value.nil?
         rescue StandardError => error
           errors << error
         end
         report_once(errors)
+      end
+
+      # The email state of an answer, or nil when it is ok.
+      def email_state(answer)
+        state = answer["email_state"]
+        return if state.nil? || state["state"] == "ok"
+
+        at = state["at"] && Time.iso8601(state["at"])
+        { state: state["state"], reason: state["reason"], source: state["source"], at: at }
       end
 
       # The same fault of many customers is reported one time.

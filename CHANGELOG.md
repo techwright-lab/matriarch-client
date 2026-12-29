@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- The optional setting `config.on_tw_id`: a block that gets the customer and the `tw_id`, the TechWright id of the person, from each answer of the hub to a sync that has it. The full sync calls it too. A fault in the block goes to `Rails.error` and stops nothing. With no block, or with a hub that does not send the field, nothing changes.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
