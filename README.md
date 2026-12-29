@@ -49,6 +49,7 @@ end
 | `customers` | A block that returns the relation of the customers to send. `sync` skips a customer outside it. The default is all of `customer_class`. |
 | `snapshot` | The name of the class that describes a customer. |
 | `on_email_state` | A block that gets a customer whose email address has a state other than `ok` in the hub. See [Email state](#email-state). The default is none. |
+| `on_tw_id` | A block that gets a customer and the TechWright id of the person. See [TechWright id](#techwright-id). The default is none. |
 | `enabled` | Whether calls go out. The default is true in production and false in each other environment. |
 | `url` | The address of the API. The default is `https://techwright.io/api/hub/v1`. Set it to use a local server. |
 
@@ -161,6 +162,24 @@ The job calls the block after `Matriarch.sync` and after each batch of the full 
 - The same state comes again with each sync, so store `at` and do nothing when it is the same. Then a customer who turns the emails on again in your app stays on. If the block saves the record each time, and a save calls `Matriarch.sync`, the syncs never end.
 - A fault in the block goes to `Rails.error` and is not tried again. The sync and the other customers go on, and the next sync calls the block again. The report holds the error as your block raised it.
 - With no block, or with a hub that does not send the state, nothing happens.
+
+## TechWright id
+
+The hub gives each person one id, the `tw_id`: `tw_` and 16 small letters and digits. A person who uses two products has the same `tw_id` in both. The hub answers each sync with it. To store it, add a column to the table of your customers that can be empty and is not unique, and set `on_tw_id`:
+
+```ruby
+config.on_tw_id = ->(customer, tw_id) do
+  customer.update_columns(tw_id: tw_id) if customer.tw_id != tw_id
+end
+```
+
+The job calls the block after `Matriarch.sync` and after each batch of the full sync, one time for each customer whose answer has a `tw_id`. So the full sync also fills the customers that you had before. `customer` is the record, and `tw_id` is a string.
+
+- The same `tw_id` comes again with each sync, so write it only when it changed. `update_columns` runs no callbacks. If the block runs them, and a save calls `Matriarch.sync`, each new `tw_id` starts one more sync.
+- The `tw_id` of a customer can change, for example when the hub finds that two accounts are one person. The next sync brings the new one.
+- It is not a key. Find your customers by your own id, and do not use the `tw_id` for a sign-in, an access check, a public address or analytics.
+- A fault in the block goes to `Rails.error` and is not tried again. The sync, the other customers and `on_email_state` go on, and the next sync calls the block again. The report holds the error as your block raised it.
+- With no block, or with a hub that does not send the `tw_id`, nothing happens.
 
 ## When the hub does not answer or refuses
 

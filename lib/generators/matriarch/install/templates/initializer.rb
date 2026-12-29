@@ -18,6 +18,12 @@ Matriarch.configure do |config|
   # The class that describes a customer: app/models/matriarch_customer.rb.
   config.snapshot = "MatriarchCustomer"
 
+  # Stores the TechWright id of the person, which the hub answers to each sync. It needs a
+  # column `tw_id` that can be empty and is not unique. The write must start no new sync.
+  # config.on_tw_id = ->(customer, tw_id) do
+  #   customer.update_columns(tw_id: tw_id) if customer.tw_id != tw_id
+  # end
+
   # Calls go out in production only. Set this to change that.
   # config.enabled = Rails.env.production?
 end
