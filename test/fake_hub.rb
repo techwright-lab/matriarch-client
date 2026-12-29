@@ -4,8 +4,8 @@ require "json"
 require "webrick"
 
 # A small local hub that follows the contract. Tests read `calls` and put answers in `answers`.
-# `email_states` holds the email state of a customer by its external_id. With no entry the answer
-# has no such field, as from a hub that does not know it.
+# `email_states` and `tw_ids` hold the email state and the tw_id of a customer by its external_id.
+# With no entry the answer has no such field, as from a hub that does not know it.
 # Run it alone with `bundle exec ruby test/fake_hub.rb PORT TOKEN`.
 class FakeHub
   Call = Struct.new(:verb, :path, :body, :headers)
@@ -15,7 +15,7 @@ class FakeHub
     def service(request, response) = @options.first.call(request, response)
   end
 
-  attr_reader :calls, :answers, :email_states
+  attr_reader :calls, :answers, :email_states, :tw_ids
 
   def initialize(token:, port: 0, log: nil)
     @token = token
@@ -23,6 +23,7 @@ class FakeHub
     @calls = []
     @answers = []
     @email_states = {}
+    @tw_ids = {}
     @seen_events = {}
     @started = Queue.new
     @server = WEBrick::HTTPServer.new(BindAddress: "127.0.0.1", Port: port, AccessLog: [], DoNotReverseLookup: true,
@@ -79,7 +80,7 @@ class FakeHub
 
     def result_for(customer)
       id = customer["external_id"]
-      { external_id: id, result: "ok", email_state: @email_states[id] }.compact
+      { external_id: id, result: "ok", email_state: @email_states[id], tw_id: @tw_ids[id] }.compact
     end
 
     def count_events(events)

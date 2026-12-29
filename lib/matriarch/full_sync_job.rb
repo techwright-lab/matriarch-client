@@ -52,7 +52,7 @@ module Matriarch
         refused = results.count { |result| result.is_a?(Hash) && result["error"] }
         report(Refused.new("The hub refused #{refused} customers of a batch", status: 200)) if refused.positive?
         # The hub answers in the order of the batch.
-        give_email_states(batch.map(&:first).zip(results))
+        give_answers(batch.map(&:first).zip(results))
       rescue Refused => error
         # 413: the batch is over 1 MB.
         raise unless error.status == 413

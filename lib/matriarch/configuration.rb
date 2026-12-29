@@ -5,7 +5,8 @@ module Matriarch
     URL = "https://techwright.io/api/hub/v1"
 
     # `on_email_state` gets the customer and the state that the hub answered, when it is not ok.
-    attr_accessor :customer_class, :snapshot, :url, :on_email_state
+    # `on_tw_id` gets the customer and the TechWright id of the person that the hub answered.
+    attr_accessor :customer_class, :snapshot, :url, :on_email_state, :on_tw_id
     attr_writer :customers, :enabled
     attr_reader :token
 
