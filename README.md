@@ -165,7 +165,7 @@ The job calls the block after `Matriarch.sync` and after each batch of the full 
 
 ## TechWright id
 
-The hub gives each person one id, the `tw_id`: `tw_` and 16 small letters and digits. A person who uses two products has the same `tw_id` in both. The hub answers each sync with it. To store it, add a column to the table of your customers that can be empty and is not unique, and set `on_tw_id`:
+The hub gives each person one id, the `tw_id`: `tw_` and 16 small letters and digits. A person who uses two products with the same verified email has the same `tw_id` in both. The hub answers each sync with it. To store it, add a column to the table of your customers that can be empty and is not unique, and set `on_tw_id`:
 
 ```ruby
 config.on_tw_id = ->(customer, tw_id) do
