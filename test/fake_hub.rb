@@ -8,6 +8,7 @@ require "webrick"
 # With no entry the answer has no such field, as from a hub that does not know it.
 # Run it alone with `bundle exec ruby test/fake_hub.rb PORT TOKEN`.
 class FakeHub
+  RESULTS = %w[sent delivered bounced complained unsubscribed opened clicked].freeze
   Call = Struct.new(:verb, :path, :body, :headers)
 
   # WEBrick's own handler for a block refuses DELETE.
@@ -48,7 +49,7 @@ class FakeHub
     def handle(request, response)
       raw = request.body
       body = JSON.parse(raw) if raw && !raw.empty?
-      call = Call.new(request.request_method, request.path.delete_prefix("/api/hub/v1"), body, request.header)
+      call = Call.new(request.request_method, request.unparsed_uri.delete_prefix("/api/hub/v1"), body, request.header)
       calls << call
       status, answer, headers = answers.shift || answer_for(call)
       @log&.puts("#{call.verb} #{call.path} -> #{status} #{JSON.generate(body) if body}")
@@ -72,6 +73,9 @@ class FakeHub
       in [ "DELETE", %r{\A/customers/[^/]+\z} ] then [ 204 ]
       in [ "POST", "/events" ] then [ 202, count_events(call.body["events"]) ]
       in [ "POST", "/alerts" | "/alerts/resolve" ] then [ 202, {} ]
+      in [ "PUT", %r{\A/campaigns/[^/]+\z} ] then [ 200, { key: campaign_key(call), result: "created" } ]
+      in [ "POST", %r{\A/campaigns/[^/]+/totals\z} ] then [ 202, { key: campaign_key(call), accepted: call.body.keys } ]
+      in [ "POST", "/results" ] then [ 202, count_results(call.body["results"]) ]
       in [ "POST", "/syncs" ] then [ 201, { id: "sync_1" } ]
       in [ "POST", %r{\A/syncs/[^/]+/finish\z} ] then [ 200, { missing: 0 } ]
       else [ 404, { error: { code: "not_found", message: "Not found", fields: {} } } ]
@@ -81,6 +85,13 @@ class FakeHub
     def result_for(customer)
       id = customer["external_id"]
       { external_id: id, result: "ok", email_state: @email_states[id], tw_id: @tw_ids[id] }.compact
+    end
+
+    def campaign_key(call) = URI.decode_uri_component(call.path.split("/")[2])
+
+    def count_results(results)
+      known, refused = results.partition { |result| RESULTS.include?(result["result"]) }
+      { accepted: known.size, duplicate: 0, refused: refused.size }
     end
 
     def count_events(events)

@@ -31,6 +31,9 @@ module Matriarch
     def post_events(events) = call(:Post, "/events", { events: events })
     def post_alert(alert) = call(:Post, "/alerts", alert)
     def resolve_alert(key) = call(:Post, "/alerts/resolve", { key: key })
+    def put_campaign(key, facts) = call(:Put, "/campaigns/:key", facts, key: key)
+    def post_results(results) = call(:Post, "/results", { results: results })
+    def post_totals(key, counts) = call(:Post, "/campaigns/:key/totals", counts, key: key)
     def start_sync = call(:Post, "/syncs", {})
     def finish_sync(id) = call(:Post, "/syncs/:id/finish", {}, id: id)
 
@@ -40,7 +43,8 @@ module Matriarch
 
     private
 
-      # `route` stands in the errors in place of the path, which holds the id of a customer.
+      # `route` stands in the errors in place of the path, which holds the id of a customer
+      # or the key of a campaign.
       def call(verb, route, body = nil, read_timeout: READ_TIMEOUT, **ids)
         name = "#{verb.to_s.upcase} #{route}"
         path = ids.reduce(route) { |result, (key, id)| result.sub(":#{key}") { ERB::Util.url_encode(id.to_s) } }

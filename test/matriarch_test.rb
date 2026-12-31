@@ -9,6 +9,7 @@ class MatriarchTest < HubTest
     Matriarch.sync(create_user)
     Matriarch.track("account.created")
     Matriarch.alert("disk", title: "Full", severity: :critical)
+    report_emails(create_user)
     Matriarch::FullSyncJob.perform_now
 
     assert_empty jobs
@@ -285,7 +286,134 @@ class MatriarchTest < HubTest
     assert_equal 1, @errors.reports.size
   end
 
+  test "a campaign sends its facts, and its key is escaped in the address" do
+    assert_nil Matriarch.campaign("example.weekly summary?", name: "Weekly summary", kind: :repeating, category: :product,
+      goal: "site.added", sender: "Postmark", clicks: :links)
+    Matriarch.campaign("example.recap", name: "Recap", kind: "campaign", goal: nil)
+    run_job until jobs.empty?
+
+    assert_equal [
+      [ "PUT", "/campaigns/example.weekly%20summary%3F", { "name" => "Weekly summary", "kind" => "repeating",
+        "category" => "product", "goal" => "site.added", "sender" => "Postmark", "clicks" => "links" } ],
+      [ "PUT", "/campaigns/example.recap", { "name" => "Recap", "kind" => "campaign" } ]
+    ], sent
+    assert_empty @errors.reports
+  end
+
+  test "the same campaign with the same facts sends one call a day" do
+    3.times { Matriarch.campaign("example.weekly", name: "Weekly", kind: :repeating) }
+    Matriarch.campaign("example.weekly", name: "Weekly", kind: "repeating", category: nil)
+    assert_equal 1, jobs.size
+
+    Matriarch.campaign("example.weekly", name: "Weekly summary", kind: :repeating)
+    Matriarch.campaign("example.monthly", name: "Weekly", kind: :repeating)
+    assert_equal 3, jobs.size
+
+    travel 1.day + 1.second
+    Matriarch.campaign("example.weekly", name: "Weekly", kind: :repeating)
+    run_job until jobs.empty?
+    assert_equal %w[Weekly Weekly\ summary Weekly Weekly], sent.map { |_, _, body| body["name"] }
+  end
+
+  test "an email result sends what is known and leaves out the rest" do
+    freeze_time
+    user = create_user
+    at = Time.new(2026, 12, 31, 19, 4, 11, "+01:00")
+    assert_nil Matriarch.email_result(:delivered, user, message_id: "m-1", campaign: "example.weekly", at: at)
+    Matriarch.email_result("unsubscribed", user, campaign: "example.weekly")
+    Matriarch.email_result(:sent, message_id: "m-2", category: :account)
+    run_job until jobs.empty?
+
+    now = Matriarch.timestamp(Time.current)
+    assert_equal [
+      { "result" => "delivered", "campaign" => "example.weekly", "external_id" => user.id.to_s, "message_id" => "m-1",
+        "occurred_at" => "2026-12-31T18:04:11.000Z" },
+      { "result" => "unsubscribed", "campaign" => "example.weekly", "external_id" => user.id.to_s, "occurred_at" => now },
+      { "result" => "sent", "message_id" => "m-2", "occurred_at" => now, "category" => "account" }
+    ], sent.map { |_, _, body| body["results"].sole }
+    assert_equal [ [ "POST", "/results" ] ], sent.map { |verb, path, _| [ verb, path ] }.uniq
+    assert_empty @errors.reports
+  end
+
+  test "email totals send the numbers that are given, also zero" do
+    assert_nil Matriarch.email_totals("example.recap", clicked: 17, unsubscribed: 0, opened: nil)
+    run_job
+
+    assert_equal [ [ "POST", "/campaigns/example.recap/totals", { "clicked" => 17, "unsubscribed" => 0 } ] ], sent
+    assert_empty @errors.reports
+  end
+
+  test "a result that the hub does not know or refuses is reported and not retried" do
+    Matriarch.email_result(:lost, create_user, message_id: "m-1", campaign: "example.weekly")
+    run_job
+    @hub.answer_next(202, { accepted: 0, duplicate: 0, refused: 1, errors: [ { index: 0, fields: { result: [ "is off" ] } } ] })
+    Matriarch.email_result(:opened, create_user, message_id: "m-1", campaign: "example.weekly")
+    run_job
+
+    assert_equal [ [ "The hub refused the email result", 202 ] ] * 2, @errors.reports.map { |error, _| [ error.message, error.status ] }
+    assert_equal({ job: "Matriarch::EmailResultJob", status: 202 }, @errors.reports.last.last.slice(:job, :status))
+    assert_empty jobs
+  end
+
+  test "campaigns, results and totals of a transaction that rolls back are not sent" do
+    user = create_user
+    User.transaction do
+      report_emails(user)
+      assert_empty jobs
+      raise ActiveRecord::Rollback
+    end
+    assert_empty jobs
+
+    User.transaction { report_emails(user) }
+    assert_equal 3, jobs.size
+  end
+
+  test "campaigns, results and totals wait for a hub that is down" do
+    report_emails(create_user)
+    3.times { @hub.answer_next(503) }
+    3.times { run_job }
+    assert_equal 3, jobs.size
+    travel 1.minute
+    run_job until jobs.empty?
+
+    assert_equal sent.first(3), sent.last(3)
+    assert_equal 6, sent.size
+    assert_empty @errors.reports
+  end
+
+  test "a hub that does not know campaigns, results and totals gets no retry" do
+    3.times { @hub.answer_next(404, { error: { code: "not_found", message: "Not found", fields: {} } }) }
+    report_emails(create_user)
+    run_job until jobs.empty?
+
+    assert_equal [
+      "The hub refused PUT /campaigns/:key with 404 (not_found)",
+      "The hub refused POST /results with 404 (not_found)",
+      "The hub refused POST /campaigns/:key/totals with 404 (not_found)"
+    ], @errors.reports.map { |error, _| error.message }
+    assert_equal 3, @hub.calls.size
+  end
+
+  test "no job and no report of an email holds an address" do
+    user = create_user
+    report_emails(user)
+    assert_no_match(/@/, jobs.map { |job| job["arguments"] }.inspect)
+
+    3.times { @hub.answer_next(422, { error: { code: "invalid", message: "person@example.com is wrong", fields: { email: "person@example.com" } } }) }
+    run_job until jobs.empty?
+    assert_equal 3, @errors.reports.size
+    assert_no_match(/person@example|example\.weekly/, @errors.reports.map { |error, context| [ error.message, error.inspect, context ] }.inspect)
+  end
+
   private
+
+    def report_emails(user)
+      Matriarch.campaign("example.weekly", name: "Weekly summary", kind: :repeating)
+      Matriarch.email_result(:sent, user, message_id: "m-1", campaign: "example.weekly")
+      Matriarch.email_totals("example.weekly", clicked: 17)
+    end
+
+    def sent = @hub.calls.map { |call| [ call.verb, call.path, call.body ] }
 
     def stop = { state: "stopped", reason: "unsubscribed", source: "resend", at: "2026-12-28T09:30:00.000Z" }
 
