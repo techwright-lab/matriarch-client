@@ -1,6 +1,6 @@
 # matriarch-client
 
-Sends the customers, events and alerts of a Rails app to the Matriarch customer hub at `https://techwright.io`.
+Sends the customers, events, alerts, campaigns and email results of a Rails app to the Matriarch customer hub at `https://techwright.io`.
 
 - One class of your app describes its customer.
 - Each call only enqueues an Active Job. A fault of the hub never reaches a request of your app.
@@ -122,7 +122,62 @@ Matriarch.resolve("provider_funds:dataforseo")
 
 If a resolution is called before its alert reached the hub, only the resolution is sent.
 
-`sync` and `alert` count through `Rails.cache`, so use a cache that all processes share.
+[`campaign`, `email_result` and `email_totals`](#campaigns-and-email-results) say what happened with your emails.
+
+`sync`, `alert` and `campaign` count through `Rails.cache`, so use a cache that all processes share.
+
+## Campaigns and email results
+
+The hub shows for each campaign and each customer what happened with the emails that your app sends. These calls work as the calls above: each one enqueues a job after the commit, returns `nil` and raises nothing.
+
+```ruby
+Matriarch.campaign("example.weekly-summary",
+  name: "Weekly summary", kind: :repeating, category: :product, goal: "site.added", sender: "Postmark")
+```
+
+Makes a campaign in the hub, or changes it. The key starts with the key of your product and a dot, and has no slash. The same campaign with the same facts sends one call a day, so you can call it at each send.
+
+| Fact | Value |
+|---|---|
+| `name` | The name on the page of the hub. Necessary. |
+| `kind` | `:newsletter`, `:campaign` (goes out one time) or `:repeating`. Necessary. |
+| `category` | `:marketing` or `:product`. With none, the hub takes `marketing`. |
+| `goal` | The type of an event that you send with `track`. The hub counts the people who have it within 14 days after their email. |
+| `sender` | What sends the email, for example `"Postmark"`. |
+| `clicks` | `:links`, or `:page` when the visits to the page of the email stand in for clicks. With none, the hub takes `links`. |
+
+Give all facts in each call. A fact that you leave out is empty again in the hub, or has its default.
+
+```ruby
+Matriarch.email_result(:sent, user, message_id: message_id, campaign: "example.weekly-summary")
+Matriarch.email_result(:delivered, user, message_id: message_id, campaign: "example.weekly-summary", at: time)
+Matriarch.email_result(:unsubscribed, user, campaign: "example.weekly-summary")
+Matriarch.email_result(:sent, message_id: message_id, category: :account)
+```
+
+Sends what happened with one email. `message_id` is the id from the service that sends the email. `at` is a time, and without it the result has the time of the call.
+
+| Result | Meaning |
+|---|---|
+| `:sent` | The email went out. Send it for each email: without it, the email is in no list and in no health number. |
+| `:delivered` | The mail server of the person took it. |
+| `:bounced` | It can never arrive. Do not send a temporary fault. The hub marks the address as undeliverable. |
+| `:complained` | The person marked it as spam. The hub marks the address. |
+| `:unsubscribed` | The person used the unsubscribe link of this email. The hub only counts it. The stop itself goes in `email_state` of your snapshot. |
+| `:opened`, `:clicked` | The person opened the email, or clicked a link in it. The hub refuses both until "Clicks and opens for each person" is on for your product, and takes `:opened` for the kind `newsletter` only. |
+
+- The same result of the same `message_id` counts one time, so you can send it again.
+- Without a `message_id`, the result belongs to the newest email of this customer in this campaign. This needs the customer and the campaign, and does not work for `:sent`.
+- An email with no campaign is about the account: a sign-in, a bill or security. Send it with `category: :account`. It counts for the email health only.
+- The gem sends the `external_id` of the customer, and never the address.
+
+```ruby
+Matriarch.email_totals("example.weekly-summary", clicked: 17, unsubscribed: 0)
+```
+
+Sends totals, for a sender that does not know the people. The names are those of the results. Give the number of all people until now, and not only the new ones. Send 0 for something that you measure and that did not happen: a result that nobody reported shows as "Not measured".
+
+**Never send** a subject, a text of an email, a private link or an email address, also not in a key, a name or a `message_id`.
 
 ## Full sync
 
@@ -189,7 +244,9 @@ The job calls the block after `Matriarch.sync` and after each batch of the full 
 | 401, 403, 422 and each other refusal | No retry. The fault goes to `Rails.error`. |
 | A wrong snapshot | No retry. The fault goes to `Rails.error` with the names of the fields. |
 
-These reports hold the status, the code and the names of the fields. They hold no token, no value of a customer and no text of the hub. The jobs do not write their arguments to the log.
+The hub can take a call and refuse the event or the email result in it. This is not tried again either, and goes to `Rails.error`. A hub that does not know a call answers 404, which is a refusal.
+
+These reports hold the status, the code and the names of the fields. They hold no token, no value of a customer, no key of a campaign and no text of the hub. The jobs do not write their arguments to the log.
 
 ## Development
 
