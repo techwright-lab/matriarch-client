@@ -11,7 +11,8 @@ require_relative "configuration"
 require_relative "connection"
 require_relative "railtie"
 
-# Sends the customers, events and alerts of a Rails product to the customer hub.
+# Sends the customers, events, alerts, campaigns and email results of a Rails product
+# to the customer hub.
 #
 # A call from product code only enqueues a job, after the open transaction commits.
 # It returns nil and raises nothing: a fault goes to Rails.error.
@@ -24,6 +25,9 @@ module Matriarch
   autoload :DeleteJob, "matriarch/delete_job"
   autoload :EventJob, "matriarch/event_job"
   autoload :AlertJob, "matriarch/alert_job"
+  autoload :CampaignJob, "matriarch/campaign_job"
+  autoload :EmailResultJob, "matriarch/email_result_job"
+  autoload :EmailTotalsJob, "matriarch/email_totals_job"
   autoload :FullSyncJob, "matriarch/full_sync_job"
 
   class << self
@@ -59,7 +63,7 @@ module Matriarch
         event = {
           "id" => SecureRandom.uuid,
           "type" => type.to_s,
-          "external_id" => customer && config.snapshot_class.new(customer).external_id.to_s,
+          "external_id" => external_id_of(customer),
           "occurred_at" => timestamp(Time.current),
           "properties" => properties.as_json
         }.compact
@@ -91,11 +95,53 @@ module Matriarch
       end
     end
 
+    # Makes the campaign `key` in the hub, or changes its facts. The hub names a wrong one.
+    # Each call has all facts: one that is left out is empty again in the hub.
+    def campaign(key, name:, kind:, category: nil, goal: nil, sender: nil, clicks: nil)
+      safely do
+        key = key.to_s
+        facts = { name: name, kind: kind, category: category, goal: goal, sender: sender, clicks: clicks }.compact.as_json
+        after_commit do
+          once(CampaignJob.sent_key(key, facts), CampaignJob::REPEAT) { enqueue(CampaignJob.new(key, facts)) }
+        end
+      end
+    end
+
+    # Sends what happened with one email: sent, delivered, bounced, complained, unsubscribed,
+    # opened or clicked. With no message_id, the hub takes the newest email of the customer
+    # in the campaign.
+    def email_result(result, customer = nil, message_id: nil, campaign: nil, at: nil, category: nil)
+      safely do
+        outcome = {
+          "result" => result.to_s,
+          "campaign" => campaign&.to_s,
+          "external_id" => external_id_of(customer),
+          "message_id" => message_id&.to_s,
+          "occurred_at" => timestamp(at || Time.current),
+          "category" => category&.to_s
+        }.compact
+        after_commit { enqueue(EmailResultJob.new(outcome)) }
+      end
+    end
+
+    # Sends how many people had each result of the campaign `key` until now.
+    def email_totals(key, **counts)
+      safely do
+        key = key.to_s
+        counts = counts.compact.as_json
+        after_commit { enqueue(EmailTotalsJob.new(key, counts)) }
+      end
+    end
+
     def timestamp(time)
       time.getutc.iso8601(3)
     end
 
     private
+
+      def external_id_of(customer)
+        customer && config.snapshot_class.new(customer).external_id.to_s
+      end
 
       # NotImplementedError: a queue adapter that cannot wait raises it, and it is no StandardError.
       def safely(&block)

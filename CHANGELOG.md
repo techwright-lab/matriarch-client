@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- `Matriarch.campaign` makes a campaign in the hub, or changes its facts. The same campaign with the same facts sends one call a day.
+- `Matriarch.email_result` sends what happened with one email: sent, delivered, bounced, complained, unsubscribed, opened or clicked. It names the customer by the `external_id`, and never by the address.
+- `Matriarch.email_totals` sends the totals of a campaign, for a sender that does not know the people.
+
+The other calls, the settings and the jobs do not change. A hub that does not know the new calls refuses them, and the refusal goes to `Rails.error`.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added
